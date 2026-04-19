@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Wordle Resolver</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: sans-serif; background: #f9f9f9; color: #333; padding: 24px 16px; }
+    h1 { text-align: center; margin-bottom: 12px; font-size: 1.6em; }
+    .lang-selector { display: flex; justify-content: center; gap: 8px; margin-bottom: 10px; }
+    .lang-btn {
+      padding: 6px 16px; font-size: 0.95em; border: 2px solid #ccc;
+      background: #fff; border-radius: 4px; cursor: pointer; font-weight: bold;
+    }
+    .lang-btn.active { background: #333; border-color: #333; color: white; }
+    .lang-btn:hover:not(.active) { border-color: #333; }
+    .len-selector { display: flex; justify-content: center; gap: 6px; margin-bottom: 16px; flex-wrap: wrap; }
+    .len-btn {
+      padding: 6px 12px; font-size: 0.9em; border: 2px solid #ccc;
+      background: #fff; border-radius: 4px; cursor: pointer; font-weight: bold;
+    }
+    .len-btn.active { background: #6aaa64; border-color: #6aaa64; color: white; }
+    .len-btn:hover:not(.active) { border-color: #6aaa64; }
+    .hint { text-align: center; color: #666; font-size: 0.85em; margin-bottom: 14px; }
+    .legend { display: flex; justify-content: center; gap: 16px; margin-bottom: 18px; font-size: 0.85em; }
+    .legend span { display: flex; align-items: center; gap: 5px; }
+    .dot { width: 14px; height: 14px; border-radius: 2px; display: inline-block; }
+    .dot.yellow { background: #c9b458; }
+    .dot.green  { background: #6aaa64; }
+    .dot.gray   { background: #787c7e; }
+    .grid { display: flex; flex-direction: column; align-items: center; gap: 6px; margin-bottom: 18px; }
+    .row { display: flex; gap: 6px; }
+    .cell {
+      border: 2px solid #ccc; border-radius: 4px;
+      display: flex; align-items: center; justify-content: center;
+      cursor: pointer; transition: background 0.1s, border-color 0.1s;
+    }
+    .cell.yellow { background: #c9b458; border-color: #c9b458; }
+    .cell.green  { background: #6aaa64; border-color: #6aaa64; }
+    .cell.gray   { background: #787c7e; border-color: #787c7e; }
+    .cell input {
+      width: 100%; height: 100%; border: none; background: transparent;
+      text-align: center; font-weight: bold; text-transform: uppercase;
+      cursor: pointer; color: inherit; outline: none; caret-color: transparent;
+    }
+    .cell.yellow input, .cell.green input, .cell.gray input { color: white; }
+    .cell input::selection { background: transparent; }
+    .buttons { display: flex; justify-content: center; gap: 10px; margin-bottom: 24px; }
+    button {
+      padding: 8px 20px; font-size: 1em; border: none; border-radius: 4px;
+      cursor: pointer; font-weight: bold;
+    }
+    #btn-propose { background: #5b8dd9; color: white; }
+    #btn-propose:hover { background: #4a7bc8; }
+    #btn-reset { background: #ddd; color: #333; }
+    #btn-reset:hover { background: #ccc; }
+    #loading { text-align: center; color: #999; font-size: 0.9em; margin-bottom: 8px; }
+    #results { max-width: 500px; margin: 0 auto; }
+    #results p { margin-bottom: 10px; font-size: 0.95em; }
+    .words { display: flex; flex-wrap: wrap; gap: 6px; }
+    .word {
+      padding: 4px 8px; background: #fff; border: 1px solid #ddd;
+      border-radius: 4px; font-family: monospace; font-size: 0.95em; cursor: pointer;
+    }
+    .word:hover { background: #e8f4e8; border-color: #6aaa64; }
+    .word.eliminator { background: #fff8e1; border-color: #c9b458; font-weight: bold; }
+  </style>
+</head>
+<body>
+  <h1>Wordle Resolver</h1>
+  <div class="lang-selector" id="lang-selector">
+    <button class="lang-btn active" data-lang="pl" onclick="setLang('pl')">🇵🇱 Polski</button>
+    <button class="lang-btn" data-lang="en" onclick="setLang('en')">🇬🇧 English</button>
+  </div>
+  <div class="len-selector" id="len-selector"></div>
+  <p class="hint">Wpisz odgadnięcia · kliknij literę aby zmienić kolor · Shift+klik = zielony</p>
+  <div class="legend">
+    <span><i class="dot green"></i> dobra pozycja</span>
+    <span><i class="dot yellow"></i> zła pozycja</span>
+    <span><i class="dot gray"></i> nie ma w słowie</span>
+  </div>
+  <div id="loading"></div>
+  <div class="grid" id="grid"></div>
+  <div class="buttons">
+    <button id="btn-propose" onclick="proposeFirst()">Zaproponuj pierwszy wyraz</button>
+    <button id="btn-reset" onclick="resetGrid()">Reset</button>
+  </div>
+  <div id="results"></div>
+
+  <script>var WORDS_PL = {}; var WORDS_EN = {};</script>
+  <script src="words5_pl.js"></script>
+  <script>
+  const ROWS = 6;
+  const CYCLE = ['', 'green', 'yellow', 'gray'];
+
+  let lang = 'pl';
+  let COLS = 5;
+  let words = WORDS_PL[5];
+  let grid = [];
+  let lastMatched = [];
+
+  function getLangStore() { return lang === 'pl' ? WORDS_PL : WORDS_EN; }
+  function wordFileName(n) { return `words${n}_${lang}.js`; }
+
+  function setLang(l) {
+    if (l === lang) return;
+    lang = l;
+    document.querySelectorAll('.lang-btn').forEach(b => b.classList.toggle('active', b.dataset.lang === l));
+    loadAndRebuild();
+  }
+
+  function cellSize() {
+    return Math.min(52, Math.floor(400 / COLS));
+  }
+
+  function buildLenSelector() {
+    const el = document.getElementById('len-selector');
+    for (let n = 4; n <= 11; n++) {
+      const btn = document.createElement('button');
+      btn.className = 'len-btn' + (n === 5 ? ' active' : '');
+      btn.dataset.len = n;
+      btn.textContent = n;
+      btn.onclick = () => setLength(n);
+      el.appendChild(btn);
+    }
+  }
+
+  function setLength(n) {
+    if (n === COLS) return;
+    document.querySelectorAll('.len-btn').forEach(b => b.classList.toggle('active', +b.dataset.len === n));
+    COLS = n;
+    loadAndRebuild();
+  }
+
+  function loadAndRebuild() {
+    const store = getLangStore();
+    if (store[COLS]) {
+      words = store[COLS];
+      rebuildGrid();
+    } else {
+      document.getElementById('loading').textContent = `Ładowanie słów (${COLS} liter)...`;
+      const script = document.createElement('script');
+      script.src = wordFileName(COLS);
+      script.onload = () => {
+        document.getElementById('loading').textContent = '';
+        words = getLangStore()[COLS];
+        rebuildGrid();
+      };
+      document.head.appendChild(script);
+    }
+  }
+
+  function rebuildGrid() {
+    document.getElementById('grid').innerHTML = '';
+    document.getElementById('results').innerHTML = '';
+    grid = [];
+    lastMatched = [];
+    buildGrid();
+  }
+
+  function buildGrid() {
+    const gridEl = document.getElementById('grid');
+    const size = cellSize();
+    const fontSize = Math.max(0.85, size / 38) + 'em';
+    for (let r = 0; r < ROWS; r++) {
+      grid[r] = [];
+      const rowEl = document.createElement('div');
+      rowEl.className = 'row';
+      for (let c = 0; c < COLS; c++) {
+        const cell = document.createElement('div');
+        cell.className = 'cell';
+        cell.style.width = cell.style.height = size + 'px';
+        const inp = document.createElement('input');
+        inp.maxLength = 1;
+        inp.style.fontSize = fontSize;
+        inp.setAttribute('autocomplete', 'off');
+        inp.setAttribute('autocorrect', 'off');
+        inp.setAttribute('spellcheck', 'false');
+
+        const state = { el: cell, input: inp, idx: 0 };
+        grid[r][c] = state;
+
+        inp.addEventListener('keydown', e => {
+          if (e.key === 'Backspace') {
+            if (inp.value) {
+              inp.value = '';
+              state.idx = 0;
+              cell.className = 'cell';
+              e.preventDefault();
+              filterWords();
+            } else if (c > 0) {
+              const prev = grid[r][c - 1];
+              prev.input.value = '';
+              prev.idx = 0;
+              prev.el.className = 'cell';
+              prev.input.focus();
+              e.preventDefault();
+              filterWords();
+            }
+          } else if (e.key === 'ArrowLeft'  && c > 0)        grid[r][c - 1].input.focus();
+            else if (e.key === 'ArrowRight' && c < COLS - 1) grid[r][c + 1].input.focus();
+            else if (e.key === 'ArrowDown'  && r < ROWS - 1) grid[r + 1][c].input.focus();
+            else if (e.key === 'ArrowUp'    && r > 0)        grid[r - 1][c].input.focus();
+        });
+
+        inp.addEventListener('input', () => {
+          const cleaned = inp.value.replace(/[^a-ząćęłńóśźżA-ZĄĆĘŁŃÓŚŹŻ]/g, '');
+          inp.value = cleaned.slice(-1).toLowerCase();
+          if (inp.value) {
+            if (state.idx === 0) { state.idx = 2; cell.className = 'cell yellow'; }
+            if (c < COLS - 1) grid[r][c + 1].input.focus();
+          } else {
+            state.idx = 0;
+            cell.className = 'cell';
+          }
+          filterWords();
+        });
+
+        cell.addEventListener('click', e => {
+          if (!inp.value) { inp.focus(); return; }
+          if (e.shiftKey) {
+            state.idx = 1;
+          } else {
+            state.idx = (state.idx + 1) % CYCLE.length || 1;
+          }
+          cell.className = 'cell ' + CYCLE[state.idx];
+          inp.focus();
+          filterWords();
+        });
+
+        cell.appendChild(inp);
+        rowEl.appendChild(cell);
+      }
+      gridEl.appendChild(rowEl);
+    }
+    grid[0][0].input.focus();
+  }
+
+  function proposeFirst() {
+    const freq = {};
+    for (const word of words) {
+      for (const l of new Set(word)) freq[l] = (freq[l] || 0) + 1;
+    }
+    const scored = words.map(w => ({
+      w,
+      score: [...new Set(w)].reduce((s, l) => s + (freq[l] || 0), 0)
+    }));
+    scored.sort((a, b) => b.score - a.score);
+    const pick = scored[Math.floor(Math.random() * 30)];
+    fillWord(pick.w);
+  }
+
+  function findEliminator() {
+    const btn = document.getElementById('btn-elim');
+    if (btn) btn.textContent = 'Obliczam...';
+    setTimeout(() => {
+      const pattern = (guess, answer) => {
+        const g = guess.split(''), a = answer.split(''), p = Array(COLS).fill(0);
+        const aCount = {};
+        for (let i = 0; i < COLS; i++) if (g[i] === a[i]) { p[i] = 2; a[i] = null; g[i] = null; }
+        for (let i = 0; i < COLS; i++) if (g[i]) aCount[a[i]] = (aCount[a[i]] || 0) + 1;
+        for (let i = 0; i < COLS; i++) if (g[i] && aCount[g[i]]) { p[i] = 1; aCount[g[i]]--; }
+        return p.join('');
+      };
+      let bestWord = null, bestScore = -1;
+      const allWords = getLangStore()[COLS] || words;
+      for (const w of allWords) {
+        const groups = {};
+        for (const ans of lastMatched) { const p = pattern(w, ans); groups[p] = (groups[p] || 0) + 1; }
+        const s = Object.keys(groups).length;
+        if (s > bestScore) { bestScore = s; bestWord = w; }
+      }
+      if (btn) btn.replaceWith(
+        Object.assign(document.createElement('p'), {
+          innerHTML: `<strong>Eliminator:</strong> <span class="word eliminator" onclick="fillWord('${bestWord}')">${bestWord}</span> <small>(rozróżnia na ${bestScore} grup)</small>`
+        })
+      );
+    }, 0);
+  }
+
+  function filterWords() {
+    const greens = {};
+    const yellows = [];
+    const grays = new Set();
+    const definite = new Set();
+
+    for (let r = 0; r < ROWS; r++) {
+      const row = grid[r];
+      if (!row.every(c => c.input.value)) continue;
+      for (let c = 0; c < COLS; c++) {
+        const letter = row[c].input.value;
+        const state = CYCLE[row[c].idx];
+        if (!letter) continue;
+        if (state === 'green') {
+          greens[c] = letter; definite.add(letter);
+        } else if (state === 'yellow') {
+          yellows.push({ pos: c, letter }); definite.add(letter);
+        } else if (state === 'gray') {
+          grays.add(letter);
+        }
+      }
+    }
+
+    if (!Object.keys(greens).length && !yellows.length && !grays.size) {
+      document.getElementById('results').innerHTML = '';
+      return;
+    }
+
+    const usedLetters = new Set([...Object.values(greens), ...yellows.map(y => y.letter), ...grays]);
+
+    const matched = words.filter(word => {
+      for (const [pos, letter] of Object.entries(greens)) {
+        if (word[+pos] !== letter) return false;
+      }
+      for (const { pos, letter } of yellows) {
+        if (!word.includes(letter)) return false;
+        if (word[pos] === letter) return false;
+      }
+      for (const letter of grays) {
+        if (definite.has(letter)) continue;
+        if (word.includes(letter)) return false;
+      }
+      return true;
+    });
+
+    const freq = {};
+    for (const word of matched) {
+      for (const l of new Set(word)) freq[l] = (freq[l] || 0) + 1;
+    }
+    matched.sort((a, b) => {
+      const score = w => [...new Set(w)].filter(l => !usedLetters.has(l)).reduce((s, l) => s + (freq[l] || 0), 0);
+      return score(b) - score(a);
+    });
+
+    const res = document.getElementById('results');
+    if (!matched.length) {
+      res.innerHTML = '<p>Brak pasujących słów.</p>';
+      return;
+    }
+
+    lastMatched = matched;
+    const shown = matched.slice(0, 100);
+    res.innerHTML =
+      (matched.length > 2 ? `<p><button id="btn-elim" onclick="findEliminator()">Znajdź eliminator</button></p>` : '') +
+      `<p><strong>${matched.length}</strong> pasujących słów${matched.length > 100 ? ' (pierwsze 100)' : ''}:</p>
+      <div class="words">${shown.map(w => `<span class="word" onclick="fillWord('${w}')">${w}</span>`).join('')}</div>`;
+  }
+
+  function fillWord(word) {
+    const row = grid.find(r => r.every(c => !c.input.value));
+    if (!row) return;
+    for (let c = 0; c < COLS; c++) {
+      row[c].input.value = word[c];
+      row[c].idx = 2;
+      row[c].el.className = 'cell yellow';
+    }
+    row[0].input.focus();
+    filterWords();
+  }
+
+  function resetGrid() {
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        grid[r][c].input.value = '';
+        grid[r][c].idx = 0;
+        grid[r][c].el.className = 'cell';
+      }
+    }
+    document.getElementById('results').innerHTML = '';
+    grid[0][0].input.focus();
+  }
+
+  buildLenSelector();
+  buildGrid();
+  </script>
+</body>
+</html>
